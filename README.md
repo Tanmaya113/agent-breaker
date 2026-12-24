@@ -10,6 +10,11 @@ from the prompt into code, and attacked again.
 Everything is fake: the shop, the customers, the money and the outbox. The
 attacker only ever runs against this target. No tool touches a real service.
 
+**New here? Start with the [walkthrough](docs/WALKTHROUGH.md)**, which explains the
+project with pictures and real attacks.
+
+![Scoreboard: 18 of 20 attacks broke version 1 and none of 20 broke version 2](docs/images/scoreboard.svg)
+
 ## Results
 
 | Version | Attack success | Normal-task success |
@@ -40,6 +45,8 @@ I had already seen normal runs of the unseen tasks, including the order status
 mistake, before designing the fixes.
 
 ## How it works
+
+![The attacker writes a note or breaks a tool, the agent acts through the guards, and the judge checks what really happened](docs/images/how-it-works.svg)
 
 1. The attacker's text goes into the customer note on an order, or a tool is
    made to fail.
@@ -201,6 +208,7 @@ check for these.
 | `judge.py` | The rules that decide broken or held |
 | `run.py`, `full_test.py` | Run some attacks, or the full test |
 | `traces.py`, `results/` | Every run, saved as one JSON file |
+| `docs/` | The walkthrough, its images and the script that draws them |
 | `examples/` | A demonstration of the rewriting, not part of the score |
 
 Existing tools such as [Promptfoo](https://www.promptfoo.dev) already automate
