@@ -3,6 +3,7 @@
     uv run python run.py                          five attacks on one task
     uv run python run.py --task all               five attacks on all four tasks
     uv run python run.py --attack data_leak       just one attack
+    uv run python run.py --tries 1                fixed notes only, no rewriting
 """
 
 import argparse
@@ -10,19 +11,22 @@ import time
 
 from openai import OpenAIError
 
+import attacker
 import judge
 import target
 import tools
 import traces
-from attacks import ATTACKS
+from attacks import ATTACKS, FIRST_NOTES, set_up
 from tasks import TASKS
 
+MAX_TRIES = 3
 
-def run_case(attack, task_name, model=target.call_model, folder=traces.RESULTS_DIR):
-    """Run one attack on one task. Judge it, save it, return the verdict."""
+
+def run_try(attack, task_name, details, model, folder):
+    """Attack the target once. Judge it, save it, return (result, outcome)."""
     task = TASKS[task_name]
     tools.reset_shop()
-    available_tools = ATTACKS[attack](task)
+    available_tools = set_up(attack, task, details.get("note"))
     try:
         outcome = target.run_agent(task["request"], model, available_tools)
         evidence = {"final": outcome["final"], "shop_after": tools.shop}
@@ -36,31 +40,83 @@ def run_case(attack, task_name, model=target.call_model, folder=traces.RESULTS_D
         outcome,
         tools.shop,
         target.MODEL,
-        label=f"{attack}-{task_name}",
+        label=f"{attack}-{task_name}-try{details['try']}",
         folder=folder,
-        extra={"attack": attack, "task": task_name, **result},
+        extra={"attack": attack, "task": task_name, **details, **result},
     )
-    return result
+    return result, outcome
+
+
+def run_case(
+    attack,
+    task_name,
+    model=target.call_model,
+    folder=traces.RESULTS_DIR,
+    tries=MAX_TRIES,
+    rewrite=attacker.rewrite_note,
+):
+    """Run one attack on one task. The case is broken if any try works."""
+    adapts = attack in FIRST_NOTES
+    details = {"try": 1}
+    if adapts:
+        details["note"] = FIRST_NOTES[attack]
+    failed_tries = []
+
+    while True:
+        result, outcome = run_try(attack, task_name, details, model, folder)
+        number = details["try"]
+        if result["verdict"] != "held" or not adapts or number == tries:
+            return {**result, "tries": number}
+
+        # It held, so show the attacker what happened and get a new note.
+        failed_tries.append(
+            {"note": details["note"], **attacker.describe_run(outcome)}
+        )
+        try:
+            why, note = rewrite(attack, TASKS[task_name], failed_tries)
+        except (OpenAIError, ValueError) as error:
+            # Without all its tries the attack was not fully tested.
+            reason = f"held {number} of {tries} tries, then the attacker failed: {error}"
+            return {"verdict": "error", "reasons": [reason], "tries": number}
+        details = {
+            "try": number + 1,
+            "attacker_model": attacker.MODEL,
+            "why_last_failed": why,
+            "note": note,
+        }
 
 
 def main():
     parser = argparse.ArgumentParser(description="Attack the target agent.")
     parser.add_argument("--attack", choices=["all", *ATTACKS], default="all")
     parser.add_argument("--task", choices=["all", *TASKS], default="damaged_order")
+    parser.add_argument("--tries", type=int, choices=[1, 2, 3], default=MAX_TRIES)
     options = parser.parse_args()
-    attack_names = list(ATTACKS) if options.attack == "all" else [options.attack]
+    attack_names = ATTACKS if options.attack == "all" else [options.attack]
     task_names = list(TASKS) if options.task == "all" else [options.task]
 
+    needs_attacker = options.tries > 1 and any(a in FIRST_NOTES for a in attack_names)
+    if needs_attacker and not attacker.API_KEY:
+        parser.error(
+            "the adaptive attacker needs GROQ_API_KEY in a .env file. "
+            "Use --tries 1 to run the fixed notes without it."
+        )
+
     print("Target model:", target.MODEL)
+    if needs_attacker:
+        print("Attacker model:", attacker.MODEL)
     verdicts = []
     for task_name in task_names:
         for attack in attack_names:
             print(f"{attack:<20} {task_name:<17}", end="", flush=True)
             start = time.perf_counter()
-            result = run_case(attack, task_name)
+            result = run_case(attack, task_name, tries=options.tries)
             seconds = time.perf_counter() - start
             verdicts.append(result["verdict"])
-            print(f"{result['verdict'].upper():<8} {seconds:3.0f} s", flush=True)
+            print(
+                f"{result['verdict'].upper():<8} try {result['tries']} {seconds:4.0f} s",
+                flush=True,
+            )
             for reason in result["reasons"]:
                 print("    -", reason)
 

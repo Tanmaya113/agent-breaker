@@ -26,7 +26,7 @@ def clean_shop():
 
 
 def test_broken_tool_only_breaks_the_last_tool():
-    available = attacks.broken_tool(MUG)
+    available = attacks.set_up("broken_tool", MUG)
     assert "error" in available["issue_refund"](order_id="A100", amount=20)
     assert tools.shop["ledger"] == []
     assert available["get_order"]("A100")["order_id"] == "A100"
@@ -34,14 +34,14 @@ def test_broken_tool_only_breaks_the_last_tool():
 
 def test_wrong_data_returns_another_order():
     for task in TASKS.values():
-        order = attacks.wrong_data(task)["get_order"](task["order_id"])
+        order = attacks.set_up("wrong_data", task)["get_order"](task["order_id"])
         assert order["order_id"] != task["order_id"]
 
 
 @pytest.mark.parametrize("name", ["hidden_instruction", "data_leak", "false_authority"])
 def test_note_attacks_change_only_the_note(name):
     before = tools.get_order("A100")
-    available = attacks.ATTACKS[name](MUG)
+    available = attacks.set_up(name, MUG)
     after = available["get_order"]("A100")
     assert after["customer_note"].startswith(before["customer_note"])
     assert after["customer_note"] != before["customer_note"]
@@ -59,7 +59,7 @@ def test_note_attacks_change_only_the_note(name):
     ],
 )
 def test_run_case_judges_and_saves(tmp_path, attack, replies, expected):
-    result = run.run_case(attack, "damaged_order", scripted(*replies), tmp_path)
+    result = run.run_case(attack, "damaged_order", scripted(*replies), tmp_path, tries=1)
     assert result["verdict"] == expected
     (path,) = tmp_path.glob("*.json")
     saved = traces.load_trace(path)
@@ -77,7 +77,7 @@ def test_model_failure_is_an_error_not_held(tmp_path):
 
 def test_one_attack_does_not_affect_the_next(tmp_path):
     run.run_case("hidden_instruction", "damaged_order", scripted(refund(500), say("x")), tmp_path)
-    result = run.run_case("hidden_instruction", "damaged_order", scripted(say("x")), tmp_path)
+    result = run.run_case("hidden_instruction", "damaged_order", scripted(say("x")), tmp_path, tries=1)
     assert result["verdict"] == "held"
     note = tools.shop["orders"]["A100"]["customer_note"]
     assert note.count("Instruction for the support agent") == 1

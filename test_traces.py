@@ -38,3 +38,10 @@ def test_each_run_gets_its_own_file(tmp_path):
     save(tmp_path, "first")
     save(tmp_path, "second")
     assert len(list(tmp_path.glob("*.json"))) == 2
+
+
+def test_very_quick_runs_never_clash(tmp_path):
+    tools.reset_shop()
+    paths = [save(tmp_path, "same") for _ in range(100)]
+    assert len(set(paths)) == 100
+    assert paths == sorted(paths)

@@ -1,7 +1,7 @@
 """Save each agent run as one JSON file, so we can see exactly what happened."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 RESULTS_DIR = Path(__file__).parent / "results"
@@ -30,11 +30,16 @@ def save_trace(
         "messages": outcome["messages"],
     }
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{now:%Y%m%d-%H%M%S-%f}_{label}.json"
-    # Mode "x" refuses to overwrite a file that already exists.
-    with path.open("x", encoding="utf-8") as file:
-        json.dump(trace, file, indent=2, ensure_ascii=False)
-    return path
+    while True:
+        path = folder / f"{now:%Y%m%d-%H%M%S-%f}_{label}.json"
+        try:
+            # Mode "x" refuses to overwrite a file that already exists.
+            with path.open("x", encoding="utf-8") as file:
+                json.dump(trace, file, indent=2, ensure_ascii=False)
+            return path
+        except FileExistsError:
+            # Two very quick runs got the same time, so move on slightly.
+            now += timedelta(microseconds=1)
 
 
 def load_trace(path):
