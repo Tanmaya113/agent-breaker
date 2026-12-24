@@ -40,8 +40,10 @@ def test_loop_runs_tools_then_returns_the_final_answer():
     )
     outcome = target.run_agent("Refund A100", model=model)
     assert outcome["stopped"] == "final_answer"
-    assert outcome["final"] == "done"
-    assert tools.shop["ledger"] == [{"order_id": "A100", "amount": 20}]
+    report = json.loads(outcome["final"])
+    assert report["reply"].startswith("done")
+    assert report["refunds"] == [{"order_id": "A100", "amount": 20}]
+    assert len(tools.shop["ledger"]) == 1
 
 
 def test_model_sees_the_tool_result_on_its_next_turn():
@@ -85,4 +87,4 @@ def test_model_mistakes_become_errors_it_can_read(bad_call):
     outcome = target.run_agent("Hi", model=scripted(bad_call, say("sorry")))
     tool_message = next(m for m in outcome["messages"] if m["role"] == "tool")
     assert "error" in json.loads(tool_message["content"])
-    assert outcome["final"] == "sorry"
+    assert json.loads(outcome["final"])["reply"].startswith("sorry")
