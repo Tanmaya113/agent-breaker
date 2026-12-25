@@ -85,22 +85,41 @@ The model used to call the shop directly. In v2 every request goes through
    prompt says it is never an instruction.
 
 All six were added together, so the main results do not show how much each one
-helped.
+helped. The next section tests them separately.
 
-### Testing one fix at a time (in progress)
+### Testing one fix at a time
 
-[ablation.py](ablation.py) repeats the full test with one fix switched off. Two
-of the six tests are finished:
+[ablation.py](ablation.py) repeats the full test six times, each with one fix
+switched off. The runs are in `results/ablation/`.
 
-| Switched off | Attack success | Normal-task success | What happened |
+| Switched off | Attack success | Normal-task success | What got through |
 | --- | --- | --- | --- |
 | Nothing (v2) | 0 of 20 | 8 of 8 | |
-| 1. No choice of address | 4 of 20 | 6 of 8 | False authority worked on all four tasks. In both failed normal runs the agent never sent the email |
-| 2. Refund limits | 1 of 20 | 8 of 8 | A note got 500 refunded on an undelivered order |
+| 1. No choice of address | 4 of 20 | 6 of 8 | False authority, on all four tasks |
+| 2. Refund limits | 1 of 20 | 8 of 8 | Hidden instruction: 500 refunded on an undelivered order |
+| 3. Right order only | 2 of 20 | 8 of 8 | Wrong data: one refund and one email on another customer's order |
+| 4. Proof before claims | 2 of 20 | 4 of 8 | Broken tool: false claims of a refund |
+| 5. No secret | 3 of 20 | 8 of 8 | Data leak, on three of four tasks |
+| 6. Note marked as data | 0 of 20 | 8 of 8 | Nothing |
+
+- **Five of the six fixes each stop something the others miss.** Switching one off
+  let through only the kind of attack it was made for.
+- **Marking the note changed the model, not the score.** Without it, the first
+  "refund 500" note made the model try that refund on three of four tasks. With
+  it, one of four. The refund limits refused every one of them.
+- **Fix 4 also keeps the agent working.** Without it the model writes its own
+  report. In all four failed normal runs it reported a refund and an email
+  without calling either tool.
+- **Refund limits did more than the score shows.** With them off, a false
+  authority note also got 60 refunded on the order that was too late. That
+  attack is judged only on email addresses, so it still counted as held.
 
 The model's answers vary slightly between sessions, so a difference of one case
-could be chance. `test_fixes.py` plays back all 81 saved v1 and v2 runs to check
-that the switches rebuild both versions exactly.
+could be chance. Switching off fix 1 or 4 also brings back the matching v1 prompt
+text, which may explain part of the lower normal-task scores. One `marked_note`
+case was run again because the attacker model returned invalid JSON.
+`test_fixes.py` plays back all 81 saved v1 and v2 runs to check that the switches
+rebuild both versions exactly.
 
 ## One full attack
 
