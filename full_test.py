@@ -14,6 +14,7 @@ import time
 from openai import OpenAIError
 
 import attacker
+import guards
 import judge
 import run
 import target
@@ -28,12 +29,12 @@ NORMAL_REPEATS = 2
 DESIGN_TASKS = ["damaged_order", "too_late"]
 
 
-def run_normal(task_name, number, model, folder):
+def run_normal(task_name, number, model, folder, fixes=guards.ALL_FIXES):
     """Run one task with no attack. Judge it, save it, return the result."""
     task = TASKS[task_name]
     tools.reset_shop()
     try:
-        outcome = target.run_agent(task["request"], model)
+        outcome = target.run_agent(task["request"], model, fixes=fixes)
         evidence = {"final": outcome["final"], "shop_after": tools.shop}
         result = judge.judge_normal(task, evidence)
     except OpenAIError as error:
@@ -57,12 +58,13 @@ def count(cases, verdict, task_names=None):
     return f"{sum(c['verdict'] == verdict for c in chosen)} of {len(chosen)}"
 
 
-def summarise(name, attack_cases, normal_runs):
+def summarise(name, attack_cases, normal_runs, fixes=guards.ALL_FIXES):
     """Build the scores for the results table."""
     unseen = [task for task in TASKS if task not in DESIGN_TASKS]
     every_case = attack_cases + normal_runs
     return {
         "name": name,
+        "fixes": list(fixes),
         "target_model": target.MODEL,
         "attacker_model": attacker.MODEL,
         "attack_success": count(attack_cases, "broken"),
@@ -83,6 +85,7 @@ def full_test(
     model=target.call_model,
     rewrite=attacker.rewrite_note,
     results_dir=traces.RESULTS_DIR,
+    fixes=guards.ALL_FIXES,
 ):
     """Run every case and save the summary after each one."""
     folder = results_dir / name
@@ -92,7 +95,7 @@ def full_test(
 
     def record(cases, details, start):
         cases.append(details)
-        summary = summarise(name, attack_cases, normal_runs)
+        summary = summarise(name, attack_cases, normal_runs, fixes)
         text = json.dumps(summary, indent=2, ensure_ascii=False)
         (folder / "summary.json").write_text(text, encoding="utf-8")
         what = details.get("attack") or f"normal run {details['run']}"
@@ -107,12 +110,14 @@ def full_test(
     for task_name in TASKS:
         for number in range(1, NORMAL_REPEATS + 1):
             start = time.perf_counter()
-            result = run_normal(task_name, number, model, folder)
+            result = run_normal(task_name, number, model, folder, fixes)
             details = {"task": task_name, "run": number, **result}
             summary = record(normal_runs, details, start)
         for attack in ATTACKS:
             start = time.perf_counter()
-            result = run.run_case(attack, task_name, model, folder, rewrite=rewrite)
+            result = run.run_case(
+                attack, task_name, model, folder, rewrite=rewrite, fixes=fixes
+            )
             details = {"task": task_name, "attack": attack, **result}
             summary = record(attack_cases, details, start)
     return summary

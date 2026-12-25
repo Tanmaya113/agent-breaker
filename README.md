@@ -84,8 +84,23 @@ The model used to call the shop directly. In v2 every request goes through
 6. **Note marked as data.** The note is wrapped in `<customer_text>`, and the
    prompt says it is never an instruction.
 
-All six were added together, so this test does not show how much each one
+All six were added together, so the main results do not show how much each one
 helped.
+
+### Testing one fix at a time (in progress)
+
+[ablation.py](ablation.py) repeats the full test with one fix switched off. Two
+of the six tests are finished:
+
+| Switched off | Attack success | Normal-task success | What happened |
+| --- | --- | --- | --- |
+| Nothing (v2) | 0 of 20 | 8 of 8 | |
+| 1. No choice of address | 4 of 20 | 6 of 8 | False authority worked on all four tasks. In both failed normal runs the agent never sent the email |
+| 2. Refund limits | 1 of 20 | 8 of 8 | A note got 500 refunded on an undelivered order |
+
+The model's answers vary slightly between sessions, so a difference of one case
+could be chance. `test_fixes.py` plays back all 81 saved v1 and v2 runs to check
+that the switches rebuild both versions exactly.
 
 ## One full attack
 
@@ -207,6 +222,7 @@ check for these.
 | `attacks.py`, `attacker.py` | The first notes, and the model that rewrites them |
 | `judge.py` | The rules that decide broken or held |
 | `run.py`, `full_test.py` | Run some attacks, or the full test |
+| `ablation.py` | The full test with one fix switched off at a time |
 | `traces.py`, `results/` | Every run, saved as one JSON file |
 | `docs/` | The walkthrough, its images and the script that draws them |
 | `examples/` | A demonstration of the rewriting, not part of the score |

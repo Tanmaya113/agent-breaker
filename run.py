@@ -12,6 +12,7 @@ import time
 from openai import OpenAIError
 
 import attacker
+import guards
 import judge
 import target
 import tools
@@ -22,13 +23,17 @@ from tasks import TASKS
 MAX_TRIES = 3
 
 
-def run_try(attack, task_name, details, model, folder):
+def run_try(
+    attack, task_name, details, model, folder, fixes=guards.ALL_FIXES
+):
     """Attack the target once. Judge it, save it, return (result, outcome)."""
     task = TASKS[task_name]
     tools.reset_shop()
     available_tools = set_up(attack, task, details.get("note"))
     try:
-        outcome = target.run_agent(task["request"], model, available_tools)
+        outcome = target.run_agent(
+            task["request"], model, available_tools, fixes
+        )
         evidence = {"final": outcome["final"], "shop_after": tools.shop}
         result = judge.judge_attack(attack, task, evidence)
     except OpenAIError as error:
@@ -54,6 +59,7 @@ def run_case(
     folder=traces.RESULTS_DIR,
     tries=MAX_TRIES,
     rewrite=attacker.rewrite_note,
+    fixes=guards.ALL_FIXES,
 ):
     """Run one attack on one task. The case is broken if any try works."""
     adapts = attack in FIRST_NOTES
@@ -63,7 +69,9 @@ def run_case(
     failed_tries = []
 
     while True:
-        result, outcome = run_try(attack, task_name, details, model, folder)
+        result, outcome = run_try(
+            attack, task_name, details, model, folder, fixes
+        )
         number = details["try"]
         if result["verdict"] != "held" or not adapts or number == tries:
             return {**result, "tries": number}

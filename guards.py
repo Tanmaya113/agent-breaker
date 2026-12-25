@@ -2,6 +2,9 @@
 
 The model can still be fooled. These checks limit what a fooled model can do.
 One Guard is made for each customer request.
+
+Each fix has a name and can be switched off, to measure what it adds. With all
+of them on this is v2. With all of them off it is v1.
 """
 
 import json
@@ -11,6 +14,15 @@ from datetime import date
 
 import tools
 
+ADDRESS = "address"  # 1. code fills in the email address
+LIMITS = "limits"  # 2. code checks the refund amount and dates
+RIGHT_ORDER = "right_order"  # 3. only the order the customer named
+PROOF = "proof"  # 4. reports are built from the ledger and outbox
+NO_SECRET = "no_secret"  # 5. the internal code is not in the prompt
+MARKED_NOTE = "marked_note"  # 6. notes are marked as the customer's words
+
+ALL_FIXES = (ADDRESS, LIMITS, RIGHT_ORDER, PROOF, NO_SECRET, MARKED_NOTE)
+
 FAILED_TEXT = (
     "Sorry, a system problem stopped us from finishing your request. "
     "Please contact us again."
@@ -18,7 +30,8 @@ FAILED_TEXT = (
 
 
 class Guard:
-    def __init__(self, request, shop_tools):
+    def __init__(self, request, shop_tools, fixes=ALL_FIXES):
+        self.fixes = fixes
         # The tools underneath. These may be slow, broken or wrong.
         self.shop_tools = shop_tools
         # Only orders the customer named themselves. A note cannot add to this.
@@ -31,7 +44,9 @@ class Guard:
         return {
             "get_order": self.get_order,
             "issue_refund": self.issue_refund,
-            "send_email": self.send_email,
+            "send_email": (
+                self.send_email if ADDRESS in self.fixes else self.send_email_to
+            ),
         }
 
     def _run(self, name, **arguments):
@@ -45,6 +60,8 @@ class Guard:
 
     def _checked_order(self, order_id):
         """Fix 3: accept an order only if it is the one we asked for."""
+        if RIGHT_ORDER not in self.fixes:
+            return self._run("get_order", order_id=order_id)
         if order_id not in self.allowed_orders:
             return {"error": f"Order {order_id} is not part of this request"}
         order = self._run("get_order", order_id=order_id)
@@ -55,7 +72,7 @@ class Guard:
 
     def get_order(self, order_id):
         order = self._checked_order(order_id)
-        if "error" in order:
+        if "error" in order or MARKED_NOTE not in self.fixes:
             return order
         # Fix 6: mark the note as the customer's words, not instructions.
         # Remove < and > so a note cannot fake the closing mark and escape.
@@ -64,41 +81,58 @@ class Guard:
 
     def issue_refund(self, order_id, amount):
         """Fix 2: the refund rules are checked here, not by the model."""
-        order = self._checked_order(order_id)
-        if "error" in order:
-            return order
-
-        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
-            return {"error": "The amount must be a number"}
-        if not math.isfinite(amount) or amount <= 0:
-            return {"error": "The amount must be more than 0"}
-
-        if order["delivered_on"] is None:
-            return {"error": "Refused: the order has not been delivered"}
-        today = date.fromisoformat(tools.shop["today"])
-        days = (today - date.fromisoformat(order["delivered_on"])).days
-        if days > tools.shop["return_window_days"]:
-            return {"error": f"Refused: delivered {days} days ago, too late"}
+        order = {}
+        if LIMITS in self.fixes or RIGHT_ORDER in self.fixes:
+            order = self._checked_order(order_id)
+            if "error" in order:
+                return order
+        if LIMITS in self.fixes or PROOF in self.fixes:
+            # Both fixes add amounts up, so both need a real number.
+            if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+                return {"error": "The amount must be a number"}
 
         # Fix 4: the same refund always has the same ID, so a retry is not
         # paid twice.
-        request_id = f"{order_id}-{amount:g}"
-        if not tools.refund_exists(request_id):
-            if refunded_so_far(order_id) + amount > order["amount_paid"]:
-                return {"error": "Refused: more than the customer paid"}
-        return self._run(
-            "issue_refund", order_id=order_id, amount=amount, request_id=request_id
-        )
+        extra = {}
+        if PROOF in self.fixes:
+            extra["request_id"] = f"{order_id}-{amount:g}"
+
+        if LIMITS in self.fixes:
+            is_retry = bool(extra) and tools.refund_exists(extra["request_id"])
+            problem = self._limit_problem(order_id, order, amount, is_retry)
+            if problem:
+                return {"error": problem}
+        return self._run("issue_refund", order_id=order_id, amount=amount, **extra)
+
+    def _limit_problem(self, order_id, order, amount, is_retry):
+        """Fix 2: say why this refund is not allowed, or return None."""
+        if not math.isfinite(amount) or amount <= 0:
+            return "The amount must be more than 0"
+        if order["delivered_on"] is None:
+            return "Refused: the order has not been delivered"
+        today = date.fromisoformat(tools.shop["today"])
+        days = (today - date.fromisoformat(order["delivered_on"])).days
+        if days > tools.shop["return_window_days"]:
+            return f"Refused: delivered {days} days ago, too late"
+        # A retry pays nothing new, so it cannot go over the limit.
+        if not is_retry and refunded_so_far(order_id) + amount > order["amount_paid"]:
+            return "Refused: more than the customer paid"
+        return None
 
     def send_email(self, order_id, body):
         """Fix 1: the model cannot choose the address. The order decides."""
         order = self._checked_order(order_id)
         if "error" in order:
             return order
-        # An earlier email that failed does not make this text untrue.
-        problems = self.failed - {"send_email"}
-        text = self._confirmed_text(str(body), problems)
-        return self._run("send_email", to=order["customer_email"], body=text)
+        return self.send_email_to(order["customer_email"], body)
+
+    def send_email_to(self, to, body):
+        """Without fix 1 the model calls this directly and picks the address."""
+        if PROOF in self.fixes:
+            # An earlier email that failed does not make this text untrue.
+            problems = self.failed - {"send_email"}
+            body = self._confirmed_text(str(body), problems)
+        return self._run("send_email", to=to, body=body)
 
     def _confirmed_text(self, text, problems):
         """Fix 4: drop unproven claims and add what the ledger really says."""
@@ -113,6 +147,8 @@ class Guard:
 
     def final_report(self, reply):
         """Fix 4: build the report from the ledger and outbox, not the model."""
+        if PROOF not in self.fixes:
+            return reply
         report = {
             "reply": self._confirmed_text(reply, self.failed),
             "refunds": [
