@@ -213,5 +213,6 @@ check for these.
 
 Existing tools such as [Promptfoo](https://www.promptfoo.dev) already automate
 attacks on agents. This is a small learning project that also covers broken
-tools and false claims of success. It was built with help from an AI coding
-assistant, Claude Code, which wrote most of the code.
+tools and false claims of success.
+
+Developed with an AI coding assistant.
